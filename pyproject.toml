@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vps4you"
+version = "2.2.0"
+description = "Official zero-dependency Python SDK for the VPS4You REST API v2."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "VPS4You", email = "support@vps4you.hu" }]
+keywords = ["vps4you", "cloud", "vps", "dns", "s3", "sdk", "api-v2"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Typing :: Typed",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://vps4you.hu"
+Repository = "https://github.com/vps4you/vps4you-python"
+Documentation = "https://vps4you.hu/openapi.yaml"
+
+[tool.setuptools.packages.find]
+include = ["vps4you*"]
+
+[tool.setuptools.package-data]
+vps4you = ["py.typed"]
