@@ -204,18 +204,45 @@ class TestVps4YouPythonSdk(unittest.TestCase):
         client.catalog.health()
         client.dns.create(7, {"type": "TXT", "name": "_acme-challenge", "data": "abc", "ttl": 60})
         client.s3.delete_bucket(2, "logs-2026")
-        client.organizations.add_member(1, {"email": "dev@example.com", "role": "admin"})
+        client.organizations.update_member(1, 2, {"role": "admin"})
+        client.organizations.list_invitations(1, pending_only=True)
+        client.organizations.create_invitation(1, {"email": "dev@example.com", "role": "auditor"})
+        client.organizations.delete_invitation(1, 9)
+        client.billing.get_protection()
+        client.billing.update_protection({"notify_email": True})
+        client.billing.list_auto_renewal()
+        client.billing.set_auto_renewal(42, {"enabled": True})
+        client.billing.delete_auto_renewal(42)
+        client.billing.list_alerts()
         client.projects.create({"name": "staging"})
+        client.projects.list_resources(7)
+        client.projects.assign_resource(7, {"service_id": 42})
+        client.projects.remove_resource(7, 42)
         client.snapshots.restore(12, "snap-1")
         client.golden_images.update(3, {"name": "ubuntu-base"})
+        client.golden_images.deploy(3, {"target_service_id": 42}, dry_run=True)
 
+        self.assertFalse(hasattr(client.organizations, "add_member"))
         self.assertIsNone(seen[0][2])
         self.assertIn(("POST", "https://vps4you.hu/api/v2/domains/7/dns", f"Bearer {FAKE_TOKEN}"), seen)
         self.assertIn(("DELETE", "https://vps4you.hu/api/v2/s3/2/buckets/logs-2026", f"Bearer {FAKE_TOKEN}"), seen)
-        self.assertIn(("POST", "https://vps4you.hu/api/v2/organizations/1/members", f"Bearer {FAKE_TOKEN}"), seen)
+        self.assertIn(("PATCH", "https://vps4you.hu/api/v2/organizations/1/members/2", f"Bearer {FAKE_TOKEN}"), seen)
+        self.assertIn(("GET", "https://vps4you.hu/api/v2/organizations/1/invitations?pending_only=true", f"Bearer {FAKE_TOKEN}"), seen)
+        self.assertIn(("POST", "https://vps4you.hu/api/v2/organizations/1/invitations", f"Bearer {FAKE_TOKEN}"), seen)
+        self.assertIn(("DELETE", "https://vps4you.hu/api/v2/organizations/1/invitations/9", f"Bearer {FAKE_TOKEN}"), seen)
+        self.assertIn(("GET", "https://vps4you.hu/api/v2/billing/protection", f"Bearer {FAKE_TOKEN}"), seen)
+        self.assertIn(("PATCH", "https://vps4you.hu/api/v2/billing/protection", f"Bearer {FAKE_TOKEN}"), seen)
+        self.assertIn(("GET", "https://vps4you.hu/api/v2/billing/auto-renewal", f"Bearer {FAKE_TOKEN}"), seen)
+        self.assertIn(("PUT", "https://vps4you.hu/api/v2/billing/auto-renewal/42", f"Bearer {FAKE_TOKEN}"), seen)
+        self.assertIn(("DELETE", "https://vps4you.hu/api/v2/billing/auto-renewal/42", f"Bearer {FAKE_TOKEN}"), seen)
+        self.assertIn(("GET", "https://vps4you.hu/api/v2/billing/alerts", f"Bearer {FAKE_TOKEN}"), seen)
         self.assertIn(("POST", "https://vps4you.hu/api/v2/projects", f"Bearer {FAKE_TOKEN}"), seen)
+        self.assertIn(("GET", "https://vps4you.hu/api/v2/projects/7/resources", f"Bearer {FAKE_TOKEN}"), seen)
+        self.assertIn(("POST", "https://vps4you.hu/api/v2/projects/7/resources", f"Bearer {FAKE_TOKEN}"), seen)
+        self.assertIn(("DELETE", "https://vps4you.hu/api/v2/projects/7/resources/42", f"Bearer {FAKE_TOKEN}"), seen)
         self.assertIn(("POST", "https://vps4you.hu/api/v2/vps/12/snapshots/snap-1/restore", f"Bearer {FAKE_TOKEN}"), seen)
         self.assertIn(("PATCH", "https://vps4you.hu/api/v2/golden-images/3", f"Bearer {FAKE_TOKEN}"), seen)
+        self.assertIn(("POST", "https://vps4you.hu/api/v2/golden-images/3/deploy?dry_run=true", f"Bearer {FAKE_TOKEN}"), seen)
 
     def test_parse_retry_after(self) -> None:
         self.assertEqual(parse_retry_after("7", 60.0), 7.0)
@@ -252,6 +279,57 @@ class TestVps4YouPythonSdk(unittest.TestCase):
         with self.assertRaises(Vps4YouError) as ctx2:
             handler.redirect_request(post_req, None, 307, "Temporary Redirect", {}, "https://other.example.com/hook")
         self.assertEqual(ctx2.exception.code, "unsafe_redirect")
+
+        delete_req = urllib.request.Request(
+            "https://vps4you.hu/api/v2/vps/12",
+            method="DELETE",
+            headers={"Authorization": f"Bearer {FAKE_TOKEN}"},
+        )
+        with self.assertRaises(Vps4YouError) as ctx_del:
+            handler.redirect_request(delete_req, None, 302, "Found", {}, "https://other.example.com/target")
+        self.assertEqual(ctx_del.exception.code, "unsafe_redirect")
+
+        loop_handler = _SafeRedirectHandler("https://vps4you.hu/api/v2/account")
+        for i in range(5):
+            r = loop_handler.redirect_request(get_req, None, 302, "Found", {}, f"https://vps4you.hu/api/v2/step{i}")
+            self.assertIsNotNone(r)
+        with self.assertRaises(Vps4YouError) as ctx_loop:
+            loop_handler.redirect_request(get_req, None, 302, "Found", {}, "https://vps4you.hu/api/v2/step5")
+        self.assertEqual(ctx_loop.exception.code, "too_many_redirects")
+
+        local_handler = _SafeRedirectHandler("http://localhost:8080/api/v2/account")
+        with self.assertRaises(Vps4YouError) as ctx_local:
+            local_handler.redirect_request(
+                urllib.request.Request("http://localhost:8080/api/v2/account"),
+                None, 302, "Found", {}, "http://evil.example.com/x"
+            )
+        self.assertEqual(ctx_local.exception.code, "unsafe_redirect")
+
+        c_3xx = Vps4YouClient(
+            api_key=FAKE_TOKEN,
+            transport=lambda *a: HttpResponse(status=302, headers={"Location": "https://other.example.com"}, body=b""),
+        )
+        with self.assertRaises(Vps4YouError) as ctx_3xx:
+            c_3xx.account.get()
+        self.assertEqual(ctx_3xx.exception.code, "unsafe_redirect")
+
+        with self.assertRaises(Vps4YouError) as ctx_ua:
+            Vps4YouClient(api_key=FAKE_TOKEN, user_agent="bad\r\nagent")
+        self.assertEqual(ctx_ua.exception.code, "invalid_config")
+
+        inv_calls = 0
+
+        def t_inv(method, url, headers, body, timeout):
+            nonlocal inv_calls
+            inv_calls += 1
+            return _json_resp(503, {"error": {"code": "down", "message": "down"}})
+
+        c_inv = Vps4YouClient(api_key=FAKE_TOKEN, max_retries=2, transport=t_inv, sleep_fn=lambda _: None)
+        with self.assertRaises(ServerError):
+            c_inv.http.request("POST", "/organizations/1/invitations", body={"email": "a@example.com"}, idempotency_key="inv-key-1234")
+        with self.assertRaises(ServerError):
+            c_inv.http.request("POST", "/orgs/1/invitations", body={"email": "b@example.com"}, idempotency_key="inv-key-5678")
+        self.assertEqual(inv_calls, 2)
 
         calls = 0
 

@@ -67,6 +67,8 @@ def _is_no_retry_route(method: str, path: str) -> bool:
     norm = ("/" + clean_path.lstrip("/")).rstrip("/") or "/"
     if method == "POST" and norm in ("/tokens", "/webhooks"):
         return True
+    if method == "POST" and re.fullmatch(r"/(?:organizations|orgs)/[^/]+/invitations", norm):
+        return True
     if method == "PATCH" and re.fullmatch(r"/webhooks/[^/]+", norm):
         return True
     return False
@@ -191,11 +193,16 @@ def _origin(url: str) -> tuple[str, str, int | None]:
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     max_redirections = _MAX_REDIRECTS
 
-    def __init__(self, initial_url: str) -> None:
+    def __init__(self, initial_url: str, *, allow_insecure_http: bool = False) -> None:
         super().__init__()
         self._initial_origin = _origin(initial_url)
+        self._allow_insecure_http = allow_insecure_http
+        self._redirect_count = 0
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self._redirect_count += 1
+        if self._redirect_count > _MAX_REDIRECTS:
+            raise Vps4YouError("Too many HTTP redirects.", code="too_many_redirects")
         if not isinstance(newurl, str) or _CONTROL_CHAR_RE.search(newurl):
             raise Vps4YouError("Invalid redirect location header.", code="unsafe_redirect")
         next_parsed = urllib.parse.urlsplit(newurl)
@@ -203,10 +210,12 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
             raise Vps4YouError("Unsupported redirect protocol.", code="unsafe_redirect")
         if urllib.parse.urlsplit(req.full_url).scheme == "https" and next_parsed.scheme == "http":
             raise Vps4YouError("Refusing insecure HTTPS-to-HTTP redirect.", code="unsafe_redirect")
+        if next_parsed.scheme == "http" and not self._allow_insecure_http and (next_parsed.hostname or "").lower() not in _LOCALHOST_HOSTS:
+            raise Vps4YouError("Refusing insecure redirect to non-localhost HTTP host.", code="unsafe_redirect")
         if next_parsed.username or next_parsed.password:
             raise Vps4YouError("Refusing redirect URL containing embedded credentials.", code="unsafe_redirect")
         is_cross_origin = _origin(newurl) != self._initial_origin
-        if is_cross_origin and req.get_method() not in ("GET", "HEAD") and code not in (301, 302, 303):
+        if is_cross_origin and req.get_method() not in ("GET", "HEAD"):
             raise Vps4YouError("Refusing cross-origin redirect for non-GET/HEAD request.", code="unsafe_redirect")
         new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new_req is None:
@@ -266,6 +275,7 @@ class HttpClient:
         if re.search(r"[\x00-\x1F\x7F\s]", cleaned_key):
             raise Vps4YouError("api_key contains invalid characters.", code="invalid_config")
         self._api_key = cleaned_key
+        self._allow_insecure_http = allow_insecure_http
         self.base_url = validate_base_url(base_url, allow_insecure_http=allow_insecure_http)
         timeout_val = float(timeout)
         if not math.isfinite(timeout_val) or timeout_val <= 0:
@@ -286,7 +296,9 @@ class HttpClient:
         if max_bytes_val < 1:
             raise Vps4YouError("max_response_bytes must be a positive integer.", code="invalid_config")
         self.max_response_bytes = max_bytes_val
-        self.user_agent = user_agent or f"vps4you-python/{SDK_VERSION}"
+        if user_agent is not None and (not isinstance(user_agent, str) or _CONTROL_CHAR_RE.search(user_agent)):
+            raise Vps4YouError("user_agent must not contain control characters.", code="invalid_config")
+        self.user_agent = user_agent.strip() if user_agent and user_agent.strip() else f"vps4you-python/{SDK_VERSION}"
         self._ssl_context = ssl_context or ssl.create_default_context()
         self._transport = transport
         self._sleep = sleep_fn
@@ -321,7 +333,7 @@ class HttpClient:
     ) -> HttpResponse:
         req = urllib.request.Request(url=url, data=body, headers=headers, method=method)
         handlers: list[Any] = [
-            _SafeRedirectHandler(url),
+            _SafeRedirectHandler(url, allow_insecure_http=self._allow_insecure_http),
             urllib.request.HTTPSHandler(context=self._ssl_context),
         ]
         opener = urllib.request.build_opener(*handlers)
@@ -421,6 +433,14 @@ class HttpClient:
 
             content_type = (resp.header("content-type") or "").lower()
             raw_text = resp.body.decode("utf-8", errors="replace")
+
+            if 300 <= resp.status < 400:
+                raise Vps4YouError(
+                    f"Unhandled HTTP redirect response ({resp.status}).",
+                    status=resp.status,
+                    code="unsafe_redirect",
+                    request_id=req_id,
+                )
 
             if resp.status >= 400:
                 code = "api_error"

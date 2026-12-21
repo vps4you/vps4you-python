@@ -56,6 +56,24 @@ class BillingResource(_Resource):
     def transactions(self, *, currency: str | None = None, service_id: int | None = None, page: int | None = None, per_page: int | None = None) -> dict[str, Any]:
         return self._http.request("GET", "/billing/transactions", query={"currency": currency, "service_id": service_id, "page": page, "per_page": per_page})
 
+    def get_protection(self) -> dict[str, Any]:
+        return self._http.request("GET", "/billing/protection")
+
+    def update_protection(self, body: Mapping[str, Any], *, idempotency_key: str | None = None) -> dict[str, Any]:
+        return self._http.request("PATCH", "/billing/protection", body=dict(body), idempotency_key=idempotency_key)
+
+    def list_auto_renewal(self, *, page: int | None = None, per_page: int | None = None) -> dict[str, Any]:
+        return self._http.request("GET", "/billing/auto-renewal", query={"page": page, "per_page": per_page})
+
+    def set_auto_renewal(self, service_id: int | str, body: Mapping[str, Any] | None = None, *, idempotency_key: str | None = None) -> dict[str, Any]:
+        return self._http.request("PUT", f"/billing/auto-renewal/{encode_segment(service_id, 'service_id')}", body=dict(body or {}), idempotency_key=idempotency_key)
+
+    def delete_auto_renewal(self, service_id: int | str, *, idempotency_key: str | None = None) -> dict[str, Any]:
+        return self._http.request("DELETE", f"/billing/auto-renewal/{encode_segment(service_id, 'service_id')}", idempotency_key=idempotency_key)
+
+    def list_alerts(self, *, page: int | None = None, per_page: int | None = None) -> dict[str, Any]:
+        return self._http.request("GET", "/billing/alerts", query={"page": page, "per_page": per_page})
+
 
 class ActionsResource(_Resource):
     def list(self, *, status: str | None = None, resource_type: str | None = None, page: int | None = None, per_page: int | None = None) -> dict[str, Any]:
@@ -359,11 +377,20 @@ class OrganizationsResource(_Resource):
     def list_members(self, org_id: int | str, *, page: int | None = None, per_page: int | None = None) -> dict[str, Any]:
         return self._http.request("GET", f"/organizations/{encode_segment(org_id, 'org_id')}/members", query={"page": page, "per_page": per_page})
 
-    def add_member(self, org_id: int | str, body: Mapping[str, Any], *, idempotency_key: str | None = None) -> dict[str, Any]:
-        return self._http.request("POST", f"/organizations/{encode_segment(org_id, 'org_id')}/members", body=dict(body), idempotency_key=idempotency_key)
+    def update_member(self, org_id: int | str, member_id: int | str, body: Mapping[str, Any], *, idempotency_key: str | None = None) -> dict[str, Any]:
+        return self._http.request("PATCH", f"/organizations/{encode_segment(org_id, 'org_id')}/members/{encode_segment(member_id, 'member_id')}", body=dict(body), idempotency_key=idempotency_key)
 
     def remove_member(self, org_id: int | str, member_id: int | str, *, idempotency_key: str | None = None) -> None:
         return self._http.request("DELETE", f"/organizations/{encode_segment(org_id, 'org_id')}/members/{encode_segment(member_id, 'member_id')}", idempotency_key=idempotency_key)
+
+    def list_invitations(self, org_id: int | str, *, pending_only: bool | None = None, page: int | None = None, per_page: int | None = None) -> dict[str, Any]:
+        return self._http.request("GET", f"/organizations/{encode_segment(org_id, 'org_id')}/invitations", query={"pending_only": pending_only, "page": page, "per_page": per_page})
+
+    def create_invitation(self, org_id: int | str, body: Mapping[str, Any]) -> dict[str, Any]:
+        return self._http.request("POST", f"/organizations/{encode_segment(org_id, 'org_id')}/invitations", body=dict(body))
+
+    def delete_invitation(self, org_id: int | str, invite_id: int | str, *, idempotency_key: str | None = None) -> None:
+        return self._http.request("DELETE", f"/organizations/{encode_segment(org_id, 'org_id')}/invitations/{encode_segment(invite_id, 'invite_id')}", idempotency_key=idempotency_key)
 
 
 class ProjectsResource(_Resource):
@@ -381,6 +408,15 @@ class ProjectsResource(_Resource):
 
     def delete(self, project_id: int | str, *, idempotency_key: str | None = None) -> None:
         return self._http.request("DELETE", f"/projects/{encode_segment(project_id, 'project_id')}", idempotency_key=idempotency_key)
+
+    def list_resources(self, project_id: int | str, *, page: int | None = None, per_page: int | None = None) -> dict[str, Any]:
+        return self._http.request("GET", f"/projects/{encode_segment(project_id, 'project_id')}/resources", query={"page": page, "per_page": per_page})
+
+    def assign_resource(self, project_id: int | str, body: Mapping[str, Any], *, idempotency_key: str | None = None) -> dict[str, Any]:
+        return self._http.request("POST", f"/projects/{encode_segment(project_id, 'project_id')}/resources", body=dict(body), idempotency_key=idempotency_key)
+
+    def remove_resource(self, project_id: int | str, service_id: int | str, *, idempotency_key: str | None = None) -> None:
+        return self._http.request("DELETE", f"/projects/{encode_segment(project_id, 'project_id')}/resources/{encode_segment(service_id, 'service_id')}", idempotency_key=idempotency_key)
 
 
 class SnapshotsResource(_Resource):
@@ -418,6 +454,9 @@ class GoldenImagesResource(_Resource):
 
     def delete(self, image_id: int | str, *, idempotency_key: str | None = None) -> None:
         return self._http.request("DELETE", f"/golden-images/{encode_segment(image_id, 'image_id')}", idempotency_key=idempotency_key)
+
+    def deploy(self, image_id: int | str, body: Mapping[str, Any], *, idempotency_key: str | None = None, dry_run: bool = False) -> dict[str, Any]:
+        return self._http.request("POST", f"/golden-images/{encode_segment(image_id, 'image_id')}/deploy", body=dict(body), idempotency_key=idempotency_key, dry_run=dry_run)
 
 
 class FloatingIpsResource(_Resource):
